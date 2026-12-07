@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCP · Solana Robotics</title><link rel="stylesheet" href="/static/style.css"></head><body>
+<nav><div class="wrap"><b>SOLANA ROBOTICS</b><span class="sp"></span><a href="/">Home</a></div></nav>
+<main class="wrap">
+<section class="hero"><div class="eyebrow">ROBOTICS // MCP</div>
+<h1>Robotics tools for <span class="grad">any agent</span></h1>
+<p>A live Model Context Protocol server. Add it to Claude, Cursor or any MCP client, or call the tools right here. In browsers with WebMCP, the page also exposes the same tools to the browser's agent.</p>
+<p class="mono" id="endpoint"></p></section>
+<div class="banner">Robot tools are simulations: physical motion is disabled and telemetry is illustrative. Solana tools read live mainnet data.</div>
+<section class="card" style="margin-bottom:16px"><div class="eyebrow">CLAWD ASV-1 · Simulation · DEMO</div>
+<div class="hud"><div>Battery<b id="bat">--</b></div><div>System load<b id="load">--</b></div><div>Mission<b id="mis">--</b></div></div>
+<canvas id="cv" width="1000" height="160" aria-label="Simulated joint telemetry"></canvas></section>
+<section class="grid" id="cards"></section>
+<section class="card" style="margin-bottom:40px"><h3>Connect a client</h3><pre id="cfg"></pre></section>
+</main><footer><div class="wrap">Concept interface. Solana is a trademark of its owner; this project is not affiliated with the Solana Foundation.</div></footer>
+<script>
+const URL_ = location.origin + '/mcp';
+document.getElementById('endpoint').textContent = URL_;
+document.getElementById('cfg').textContent = JSON.stringify({mcpServers:{'solana-robotics':{url:URL_}}},null,2)
+  + '\n\n# Claude Code\nclaude mcp add --transport http solana-robotics ' + URL_;
+let rid = 1;
+async function rpc(method, params){
+  const r = await fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:rid++,method,params})});
+  const j = await r.json(); if(j.error) throw new Error(j.error.message); return j.result;
+}
+async function call(name,args){ const r = await rpc('tools/call',{name,arguments:args||{}}); return r; }
+const DEMOS = {
+  robot_telemetry:{inputs:[]},
+  plan_motion:{inputs:[{k:'shoulder',t:'text',v:'60'},{k:'elbow',t:'text',v:'-40'}], build:v=>({target_deg:{shoulder:+v.shoulder,elbow:+v.elbow},steps:6})},
+  check_safety_interlock:{inputs:[{k:'estop_released',t:'check'},{k:'controller_ack',t:'check'},{k:'workspace_clear',t:'check'}]},
+  solana_balance:{inputs:[{k:'address',t:'text',v:'11111111111111111111111111111111'}]},
+  solana_slot:{inputs:[]}, list_kit_parts:{inputs:[]}
+};
+function el(tag,attrs,...kids){const e=document.createElement(tag);Object.assign(e,attrs||{});kids.forEach(k=>e.append(k));return e}
+(async()=>{
+  await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'web',version:'1'}});
+  const {tools} = await rpc('tools/list');
+  const cards = document.getElementById('cards');
+  for(const t of tools){
+    const d = DEMOS[t.name]||{inputs:[]}, out = el('pre',{textContent:'Run it to see the result.'}), fields = {};
+    const form = el('div',{style:'display:flex;flex-direction:column;gap:8px'});
+    d.inputs.forEach(i=>{
+      if(i.t==='check'){const c=el('input',{type:'checkbox'});fields[i.k]=c;form.append(el('label',{},c,i.k))}
+      else{const c=el('input',{type:'text',value:i.v||'',ariaLabel:i.k,placeholder:i.k});fields[i.k]=c;form.append(c)}
+    });
+    const btn = el('button',{textContent:'Run'});
+    btn.onclick = async()=>{
+      const v={}; for(const k in fields) v[k]=fields[k].type==='checkbox'?fields[k].checked:fields[k].value;
+      const args = d.build?d.build(v):v; btn.disabled=true; out.textContent='Calling…';
+      try{const r=await call(t.name,args);out.textContent=r.content[0].text}catch(e){out.textContent='Error: '+e.message}
+      btn.disabled=false;
+    };
+    const live = t.name.startsWith('solana_');
+    cards.append(el('div',{className:'card'},el('span',{className:'tag'+(live?' live':''),textContent:live?'LIVE · MAINNET':'SIMULATION'}),
+      el('h3',{className:'mono',textContent:t.name}),el('p',{textContent:t.description}),form,btn,out));
+    // WebMCP: expose same tools to the browser's agent where supported
+    if(navigator.modelContext && navigator.modelContext.registerTool){
+      try{navigator.modelContext.registerTool({name:t.name,description:t.description,inputSchema:t.inputSchema,
+        async execute(args){const r=await call(t.name,args);return {content:r.content}}})}catch(e){}
+    }
+  }
+})();
+// simulated telemetry strip
+const cv=document.getElementById('cv'),cx=cv.getContext('2d'),cols=['#9945FF','#14F195','#DBDBDB','#9945FF','#14F195'];
+const hist=[[],[],[],[],[]];
+async function tick(){
+  try{const r=await call('robot_telemetry');const s=r.structuredContent;
+    bat.textContent=s.battery_pct+'%';load.textContent=s.system_load_pct+'%';mis.textContent=s.mission_pct+'%';
+    Object.values(s.joints_deg).forEach((v,i)=>{hist[i].push(v);if(hist[i].length>120)hist[i].shift()});draw()}catch(e){}
+}
+function draw(){cx.clearRect(0,0,1000,160);hist.forEach((h,i)=>{cx.strokeStyle=cols[i];cx.lineWidth=2;cx.beginPath();
+  h.forEach((v,x)=>{const X=x*1000/120,Y=80-v*0.8;x?cx.lineTo(X,Y):cx.moveTo(X,Y)});cx.stroke()})}
+tick();setInterval(tick,1000);
+</script></body></html>
